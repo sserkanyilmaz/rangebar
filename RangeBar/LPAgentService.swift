@@ -119,9 +119,41 @@ class PositionStore {
                         completedRequest = true
                     }
                 case .evm:
-                    uniswapPositionsByWallet[wallet.id] = try await UniswapService.shared.fetchPositions(owner: wallet.address)
-                    positionsByWallet.removeValue(forKey: wallet.id)
-                    completedRequest = true
+                    var merged: [String: UniswapPosition] = [:]
+                    var krystalSucceeded = false
+                    var sourceSucceeded = false
+
+                    do {
+                        // Krystal indexes in real time; the Uniswap gateway can run hours behind
+                        // and then both hides new positions and keeps closed ones alive.
+                        for position in try await KrystalService.shared.fetchPositions(owner: wallet.address) {
+                            merged[position.id] = position
+                        }
+                        krystalSucceeded = true
+                        sourceSucceeded = true
+                    } catch {
+                        errors.append("\(wallet.displayName) Krystal: \(error.localizedDescription)")
+                    }
+
+                    let gatewayChains = krystalSucceeded
+                        ? UniswapService.chainIds.filter { !KrystalService.supportedChainIds.contains($0) }
+                        : UniswapService.chainIds
+
+                    do {
+                        for position in try await UniswapService.shared.fetchPositions(owner: wallet.address, chainIds: gatewayChains)
+                        where merged[position.id] == nil {
+                            merged[position.id] = position
+                        }
+                        sourceSucceeded = true
+                    } catch {
+                        errors.append("\(wallet.displayName) Uniswap: \(error.localizedDescription)")
+                    }
+
+                    if sourceSucceeded {
+                        uniswapPositionsByWallet[wallet.id] = merged.values.sorted { $0.valueUsd > $1.valueUsd }
+                        positionsByWallet.removeValue(forKey: wallet.id)
+                        completedRequest = true
+                    }
                 }
             } catch {
                 errors.append("\(wallet.displayName): \(error.localizedDescription)")

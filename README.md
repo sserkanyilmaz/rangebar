@@ -24,6 +24,8 @@ A macOS menu bar app for monitoring liquidity positions.
 
 - **Uniswap V3** positions
 - **Uniswap V4** positions
+- **Krystal** as the primary source on the chains it indexes (Ethereum, Optimism, BNB Chain, Polygon, HyperEVM, Robinhood Chain, Base, Arbitrum, Avalanche); the Uniswap gateway covers the remaining chains
+- Krystal and Uniswap results are merged and deduplicated by chain, protocol version, and token id
 - Configured chain mappings: Ethereum, Unichain, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Celo, Linea, zkSync, World Chain, Zora, Blast, and Robinhood Chain
 - **DexScreener** enrichment, when available for the chain and pool, for current market cap and estimated lower/current/upper market-cap ranges
 - Direct links to position pages on the Uniswap app
@@ -35,6 +37,8 @@ Wallets are stored locally in `UserDefaults`.
 The LPAgent API key is entered in Settings and stored only in the app container's local `.env` file. Local `.env` files are excluded from Git.
 
 Uniswap positions use Uniswap's interface gateway. This is an internal endpoint and may change without notice.
+
+Krystal positions use `api.krystal.app/all/v1/lp/userPositions`, which needs no key. Its index tracks the chain in real time, while the Uniswap gateway can run hours behind and both hide new positions and keep closed ones listed. Krystal reports a position's range as prices, which RangeBar converts back to ticks.
 
 ## Build
 

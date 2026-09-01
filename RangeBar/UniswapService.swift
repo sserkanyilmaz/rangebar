@@ -4,15 +4,17 @@ final class UniswapService {
     static let shared = UniswapService()
 
     private let endpoint = URL(string: "https://interface.gateway.uniswap.org/v2/data.v1.DataApiService/ListPositions")!
-    private let chainIds = [1, 130, 8453, 42161, 4663, 4217, 143, 137, 196, 10, 56, 43114, 59144, 480, 324, 4326, 1868, 7777777, 42220, 81457]
+    static let chainIds = [1, 130, 8453, 42161, 4663, 4217, 143, 137, 196, 10, 56, 43114, 59144, 480, 324, 4326, 1868, 7777777, 42220, 81457]
 
-    func fetchPositions(owner: String) async throws -> [UniswapPosition] {
+    func fetchPositions(owner: String, chainIds: [Int] = UniswapService.chainIds) async throws -> [UniswapPosition] {
+        guard !chainIds.isEmpty else { return [] }
+
         var result: [UniswapPosition] = []
         var pageToken: String?
         var visitedTokens = Set<String>()
 
         repeat {
-            let page = try await fetchPage(owner: owner, pageToken: pageToken)
+            let page = try await fetchPage(owner: owner, chainIds: chainIds, pageToken: pageToken)
             result.append(contentsOf: page.positions.compactMap { $0.toPosition() })
 
             guard let next = page.nextPageToken, !next.isEmpty, visitedTokens.insert(next).inserted else {
@@ -34,7 +36,7 @@ final class UniswapService {
         return enriched
     }
 
-    private func fetchPage(owner: String, pageToken: String?) async throws -> UniswapPositionsResponse {
+    private func fetchPage(owner: String, chainIds: [Int], pageToken: String?) async throws -> UniswapPositionsResponse {
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
         request.timeoutInterval = 20
