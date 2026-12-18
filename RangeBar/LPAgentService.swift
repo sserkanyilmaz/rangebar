@@ -99,6 +99,9 @@ class PositionStore {
                         let lpAgent = try await LPAgentService.shared.fetchOpenPositions(owner: wallet.address)
                         for position in lpAgent { merged[position.id] = position }
                         sourceSucceeded = true
+                    } catch LPAgentError.missingAPIKey {
+                        // The key is optional: Hawksight covers Solana positions without one,
+                        // so a missing key is not worth an error line in the UI.
                     } catch {
                         errors.append("\(wallet.displayName) LPAgent: \(error.localizedDescription)")
                     }
@@ -114,7 +117,7 @@ class PositionStore {
                     }
 
                     if sourceSucceeded {
-                        positionsByWallet[wallet.id] = Array(merged.values)
+                        positionsByWallet[wallet.id] = merged.values.sorted { $0.value > $1.value }
                         uniswapPositionsByWallet.removeValue(forKey: wallet.id)
                         completedRequest = true
                     }

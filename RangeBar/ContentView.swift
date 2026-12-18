@@ -3,37 +3,74 @@ import AppKit
 
 struct ContentView: View {
     @Environment(PositionStore.self) var store
+    /// false only for `--snapshot`: ImageRenderer cannot draw ScrollView content.
+    var scrolls = true
 
     var body: some View {
         let totalPositions = store.wallets.reduce(0) {
             $0 + store.positions(for: $1).count + store.uniswapPositions(for: $1).count
         }
         let useWide = totalPositions > 3
+        // The menu bar window never grows past the screen; the card list scrolls instead.
+        let maxHeight = (NSScreen.main?.visibleFrame.height ?? 900) - 60
 
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 8) {
             if store.wallets.isEmpty {
-                ContentUnavailableView("No wallets", systemImage: "wallet.pass", description: Text("Add your API key and wallets from Settings."))
+                ContentUnavailableView("No wallets", systemImage: "wallet.pass", description: Text("Add a wallet from Settings. The LPAgent API key is optional and only adds Solana data."))
                     .frame(height: 120)
             } else {
-                ForEach(store.wallets) { wallet in
-                    if wallet.resolvedNetwork == .evm {
-                        UniswapWalletSection(name: wallet.displayName,
-                                             positions: store.uniswapPositions(for: wallet),
-                                             twoColumn: useWide)
-                    } else {
-                        WalletSection(name: wallet.displayName,
-                                      positions: store.positions(for: wallet),
-                                      showBins: true,
-                                      meteoraBase: wallet.linkMode.baseURL,
-                                      twoColumn: useWide)
-                    }
+                if scrolls {
+                    ScrollView(.vertical) { sections(useWide: useWide) }
+                        .scrollIndicators(.automatic)
+                        .frame(maxHeight: maxHeight - 40)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    sections(useWide: useWide)
                 }
             }
             BottomBar()
         }
-        .padding(16)
-        .frame(width: useWide ? 860 : 420)
+        .padding(12)
+        .frame(width: useWide ? 700 : 350)
         .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    private func sections(useWide: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(store.wallets) { wallet in
+                if wallet.resolvedNetwork == .evm {
+                    UniswapWalletSection(name: wallet.displayName,
+                                         positions: store.uniswapPositions(for: wallet),
+                                         twoColumn: useWide)
+                } else {
+                    WalletSection(name: wallet.displayName,
+                                  positions: store.positions(for: wallet),
+                                  showBins: true,
+                                  meteoraBase: wallet.linkMode.baseURL,
+                                  twoColumn: useWide)
+                }
+            }
+        }
+    }
+}
+
+/// Two independent columns (items alternate left/right), so a short card
+/// does not leave a gap next to a tall one the way grid rows do.
+struct TwoColumn<Item: Identifiable, Card: View>: View {
+    let items: [Item]
+    @ViewBuilder let card: (Item) -> Card
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            ForEach(0..<2, id: \.self) { column in
+                VStack(spacing: 8) {
+                    ForEach(Array(items.enumerated()).filter { $0.offset % 2 == column }, id: \.element.id) {
+                        card($0.element)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .top)
+            }
+        }
     }
 }
 
@@ -47,7 +84,7 @@ struct WalletSection: View {
     let twoColumn: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 4) {
             Text(name)
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(.secondary)
@@ -61,11 +98,8 @@ struct WalletSection: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
             } else if twoColumn {
-                let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
-                LazyVGrid(columns: columns, spacing: 12) {
-                    ForEach(positions) { pos in
-                        PositionCard(position: pos, showBins: showBins, meteoraBase: meteoraBase)
-                    }
+                TwoColumn(items: positions) { pos in
+                    PositionCard(position: pos, showBins: showBins, meteoraBase: meteoraBase)
                 }
             } else {
                 ForEach(positions) { pos in
@@ -82,7 +116,7 @@ struct UniswapWalletSection: View {
     let twoColumn: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 4) {
             Text(name)
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(.secondary)
@@ -96,9 +130,7 @@ struct UniswapWalletSection: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
             } else if twoColumn {
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-                    ForEach(positions) { UniswapPositionCard(position: $0) }
-                }
+                TwoColumn(items: positions) { UniswapPositionCard(position: $0) }
             } else {
                 ForEach(positions) { UniswapPositionCard(position: $0) }
             }
@@ -110,7 +142,7 @@ struct UniswapPositionCard: View {
     let position: UniswapPosition
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Circle()
                     .fill(position.inRange ? Color.green : Color.red)
@@ -119,7 +151,7 @@ struct UniswapPositionCard: View {
                     if let url = position.appURL { NSWorkspace.shared.open(url) }
                 } label: {
                     Text(position.pairName)
-                        .font(.system(size: 15, weight: .bold))
+                        .font(.system(size: 13, weight: .bold))
                         .foregroundStyle(.primary)
                         .underline(color: .primary.opacity(0.3))
                 }
@@ -127,7 +159,7 @@ struct UniswapPositionCard: View {
                 .disabled(position.appURL == nil)
                 Spacer()
                 Text(formatUSD(position.valueUsd))
-                    .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                    .font(.system(size: 13, weight: .semibold, design: .monospaced))
             }
 
             Divider().opacity(0.3)
@@ -166,12 +198,12 @@ struct UniswapPositionCard: View {
             Divider().opacity(0.3)
             UniswapMarketCapRangeView(position: position)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
         .background(
-            RoundedRectangle(cornerRadius: 10)
+            RoundedRectangle(cornerRadius: 8)
                 .fill(Color.primary.opacity(0.04))
-                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.primary.opacity(0.08)))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.08)))
         )
     }
 }
@@ -242,329 +274,323 @@ enum RangeStatus {
 
 // MARK: - Position Card
 
+private let feeYellow = Color(red: 1, green: 0.85, blue: 0.3)
+private let lossRed = Color(red: 1, green: 0.35, blue: 0.35)
+
 struct PositionCard: View {
     let position: Position
     let showBins: Bool
     let meteoraBase: String
 
-    var pnlColor: Color { position.pnl.value >= 0 ? .green : Color(red: 1, green: 0.35, blue: 0.35) }
+    var pnlColor: Color { position.pnl.value >= 0 ? .green : lossRed }
     var title: String { position.pairName.contains("/") ? position.pairName : "\(position.pairName)/\(position.tokenName1)" }
 
     /// Client-side range check — overrides API's inRange when activeBin drifts outside bounds
     var rangeStatus: RangeStatus {
+        if position.isDAMM { return .inRange }
         let pct = position.activeBinPercent
         if !position.inRange || pct < 0 || pct > 1 { return .out }
         return .inRange
     }
 
+    private var tag: String { position.isDAMM ? "DAMM v2" : position.strategyType }
+
+    private var linkURL: URL? {
+        if let external = position.externalURL { return URL(string: external) }
+        let base = position.isDAMM ? meteoraBase.replacingOccurrences(of: "/dlmm", with: "/dammv2") : meteoraBase
+        return URL(string: "\(base)/\(position.pool)?referrer=portfolio")
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-
             // ── Header ──────────────────────────────────────────
-            HStack(alignment: .center, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Circle()
                     .fill(rangeStatus.color)
-                    .frame(width: 7, height: 7)
+                    .frame(width: 6, height: 6)
+                    .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
 
                 Button {
-                    let destination = position.externalURL
-                        ?? "\(meteoraBase)/\(position.pool)?referrer=portfolio"
-                    if let url = URL(string: destination) {
-                        NSWorkspace.shared.open(url)
-                    }
+                    if let url = linkURL { NSWorkspace.shared.open(url) }
                 } label: {
                     Text(title)
-                        .font(.system(size: 15, weight: .bold))
+                        .font(.system(size: 13, weight: .bold))
                         .foregroundStyle(.primary)
-                        .underline(color: .primary.opacity(0.3))
+                        .lineLimit(1)
                 }
                 .buttonStyle(.plain)
 
-                Spacer()
+                Text(tag)
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 1)
+                    .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 3))
+                    .lineLimit(1)
+
+                Spacer(minLength: 4)
 
                 if position.valueNative > 0 {
-                    Text("\(formatSOL(position.valueNative)) SOL")
-                        .font(.system(size: 12, design: .monospaced))
+                    Text("\(formatSOL(position.valueNative))◎")
+                        .font(.system(size: 10, design: .monospaced))
                         .foregroundStyle(.secondary)
                 }
                 Text(formatUSD(position.value))
-                    .font(.system(size: 15, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.primary)
+                    .font(.system(size: 13, weight: .semibold, design: .monospaced))
             }
-            .padding(.bottom, 10)
+            .padding(.bottom, 6)
 
-            Divider().opacity(0.3)
-                .padding(.bottom, 10)
+            // ── Stats ───────────────────────────────────────────
+            VStack(alignment: .leading, spacing: 3) {
+                rangeRow
 
-            // ── Stats grid ──────────────────────────────────────
-            VStack(alignment: .leading, spacing: 6) {
-
-                // Range
-                if position.priceRange.count >= 3 {
-                    HStack(spacing: 0) {
-                        Label_("Range")
-                        Text("\(formatPrice(position.priceRange[0]))  –  \(formatPrice(position.priceRange[1]))")
-                            .font(.system(size: 12, design: .monospaced))
-                            .foregroundStyle(.primary.opacity(0.75))
-                        Text("   ▸  \(formatPrice(position.priceRange[2]))")
-                            .font(.system(size: 12, weight: .medium, design: .monospaced))
-                            .foregroundStyle(Color.orange)
-                    }
-                }
-
-                // Position token amounts
                 if position.amount0 > 0 || position.amount1 > 0 {
-                    HStack(spacing: 0) {
-                        Label_("Pos")
-                        Text("\(formatToken(position.amount0)) \(position.tokenName0)")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                        Text("  +  ")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.tertiary)
-                        Text("\(formatToken(position.amount1)) \(position.tokenName1)")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(.secondary)
+                    Row("Pos") {
+                        pair(position.amount0, position.tokenName0, position.amount1, position.tokenName1,
+                             color: .secondary)
                     }
                 }
 
-                // Fee + Strategy
-                HStack(spacing: 0) {
-                    Label_("Fee")
+                Row("Fee") {
                     Text(formatUSD(position.unCollectedFee))
-                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(Color(red: 1, green: 0.85, blue: 0.3))
-                    Spacer()
-                    Text(position.strategyType)
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .background(Color.secondary.opacity(0.12))
-                        .clipShape(RoundedRectangle(cornerRadius: 4))
-                }
-
-                // Fee token breakdown
-                if position.feeAmount0 > 0 || position.feeAmount1 > 0 {
-                    HStack(spacing: 0) {
-                        Label_("")
-                        Text("\(formatToken(position.feeAmount0)) \(position.tokenName0)")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(Color(red: 1, green: 0.85, blue: 0.3).opacity(0.75))
-                        Text("  +  ")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.tertiary)
-                        Text("\(formatToken(position.feeAmount1)) \(position.tokenName1)")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(Color(red: 1, green: 0.85, blue: 0.3).opacity(0.75))
+                        .fontWeight(.semibold)
+                        .foregroundStyle(feeYellow)
+                    if position.feeAmount0 > 0 || position.feeAmount1 > 0 {
+                        Text("  ")
+                        pair(position.feeAmount0, position.tokenName0, position.feeAmount1, position.tokenName1,
+                             color: feeYellow.opacity(0.7))
                     }
                 }
 
                 if let invested = position.investedValue {
-                    HStack(spacing: 0) {
-                        Label_("Invest")
-                        Text(formatUSD(invested))
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(.secondary)
+                    Row("Inv") {
+                        Text(formatUSD(invested)).foregroundStyle(.secondary)
                         if let claimed = position.claimedFee {
-                            Text("   Claimed \(formatUSD(claimed))")
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundStyle(Color(red: 1, green: 0.85, blue: 0.3).opacity(0.85))
+                            Text("  claimed \(formatUSD(claimed))").foregroundStyle(feeYellow.opacity(0.8))
                         }
                     }
                 }
 
-                // PnL
-                HStack(spacing: 0) {
-                    Label_("PnL")
+                Row("PnL") {
                     Text("\(position.pnl.value >= 0 ? "+" : "")\(formatUSD(position.pnl.value))")
-                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                        .fontWeight(.semibold)
                         .foregroundStyle(pnlColor)
-                    Text("  \(position.pnl.percent >= 0 ? "+" : "")\(String(format: "%.2f%%", position.pnl.percent))")
-                        .font(.system(size: 12, design: .monospaced))
+                    Text(" \(formatPercent(position.pnl.percent))")
                         .foregroundStyle(pnlColor.opacity(0.8))
-                }
-
-                // PnL in SOL
-                if let solVal = position.pnl.valueNative, let solPct = position.pnl.percentNative {
-                    let solPnlColor: Color = solVal >= 0 ? .green : Color(red: 1, green: 0.35, blue: 0.35)
-                    HStack(spacing: 0) {
-                        Label_("")
-                        Text("\(solVal >= 0 ? "+" : "")\(formatSOL(solVal)) SOL")
-                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(solPnlColor.opacity(0.85))
-                        Text("  \(solPct >= 0 ? "+" : "")\(String(format: "%.2f%%", solPct))")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(solPnlColor.opacity(0.65))
+                    if let solVal = position.pnl.valueNative {
+                        let c: Color = solVal >= 0 ? .green : lossRed
+                        Text("  \(solVal >= 0 ? "+" : "")\(formatSOL(solVal))◎")
+                            .foregroundStyle(c.opacity(0.75))
                     }
                 }
             }
 
             // ── Bins bar ────────────────────────────────────────
-            if showBins {
-                Divider().opacity(0.3).padding(.vertical, 10)
+            if showBins && position.hasRange {
                 StrategyBinsView(position: position)
+                    .padding(.top, 7)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
         .background(
-            RoundedRectangle(cornerRadius: 10)
+            RoundedRectangle(cornerRadius: 8)
                 .fill(Color.primary.opacity(0.04))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10)
-                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
-                )
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
         )
+    }
+
+    @ViewBuilder
+    private var rangeRow: some View {
+        let pr = position.priceRange
+        if position.isDAMM {
+            Row("Price") {
+                Text("full range").foregroundStyle(.secondary)
+                if pr.count >= 3, pr[2] > 0 {
+                    Text("  ▸ \(formatPrice(pr[2]))").foregroundStyle(.orange)
+                }
+            }
+        } else if pr.count >= 3, pr.contains(where: { $0 > 0 }) {
+            Row("Range") {
+                Text("\(formatPrice(pr[0])) – \(formatPrice(pr[1]))")
+                    .foregroundStyle(.primary.opacity(0.75))
+                Text("  ▸ \(formatPrice(pr[2]))")
+                    .fontWeight(.medium)
+                    .foregroundStyle(rangeStatus == .inRange ? Color.orange : lossRed)
+            }
+        }
+    }
+
+    private func pair(_ a0: Double, _ s0: String, _ a1: Double, _ s1: String, color: Color) -> some View {
+        Text("\(formatToken(a0)) \(s0) + \(formatToken(a1)) \(s1)")
+            .foregroundStyle(color)
     }
 }
 
-// MARK: - Small label helper
+// MARK: - Small row/label helpers
+
+/// One stats line: fixed-width label, single-line monospaced content that shrinks before wrapping.
+private struct Row<Content: View>: View {
+    let label: String
+    @ViewBuilder let content: Content
+    init(_ label: String, @ViewBuilder content: () -> Content) {
+        self.label = label
+        self.content = content()
+    }
+    var body: some View {
+        HStack(spacing: 0) {
+            Label_(label)
+            HStack(spacing: 0) { content }
+                .font(.system(size: 10, design: .monospaced))
+                .lineLimit(1)
+        }
+    }
+}
 
 private struct Label_: View {
     let text: String
     init(_ text: String) { self.text = text }
     var body: some View {
-        Text("\(text)  ")
-            .font(.system(size: 11))
+        Text(text)
+            .font(.system(size: 10))
             .foregroundStyle(.secondary)
-            .frame(width: 46, alignment: .leading)
+            .frame(width: 38, alignment: .leading)
     }
 }
 
 // MARK: - Strategy Bins View
 
+/// Liquidity shape over the position's bin range.
+/// The x axis spans the range plus the active bin, so an out-of-range position shows
+/// where price is relative to the range instead of losing the marker off the edge.
 struct StrategyBinsView: View {
     let position: Position
 
     private let solColor   = Color(red: 0.25, green: 0.78, blue: 1.0)
     private let tokenColor = Color(red: 0.58, green: 0.42, blue: 1.0)
+    private static let maxBars = 56
 
-    // Actual number of bins in the position's range
-    private var binCount: Int {
-        if !position.bins.isEmpty { return max(position.bins.count, 2) }
-        let count = position.tickUpper - position.tickLower
-        return max(count, 2)
-    }
+    private var lower: Int { position.tickLower }
+    private var upper: Int { position.tickUpper }
+    private var active: Int { position.activeBin }
+    /// Number of bins in the range, both ends included.
+    private var rangeBins: Int { max(upper - lower + 1, 1) }
+    private var barCount: Int { min(rangeBins, Self.maxBars) }
+
+    private var outOfRange: Bool { active < lower || active > upper }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-
-            // Token labels
-            HStack {
-                HStack(spacing: 4) {
-                    Circle().fill(solColor).frame(width: 6, height: 6)
-                    Text(position.tokenName1)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(solColor)
-                }
-                Spacer()
-                HStack(spacing: 4) {
-                    Text(position.pairName)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(tokenColor)
-                    Circle().fill(tokenColor).frame(width: 6, height: 6)
-                }
-            }
-
-            // Bar chart
+        VStack(alignment: .leading, spacing: 3) {
             Canvas { ctx, size in
-                let n         = binCount
-                let heights   = computeHeights()
-                let pct       = position.activeBinPercent
-                let activeIdx = Int((pct * Double(n - 1)).rounded())
-                let barW      = size.width / CGFloat(n)
-                // Gap: 1px when many bars, slightly more for few bars
-                let gap       = CGFloat(n > 40 ? 1.0 : 1.5)
+                let domainLo = Double(min(lower, active))
+                let domainHi = Double(max(upper, active) + 1)
+                let span = max(domainHi - domainLo, 1)
+                func x(_ bin: Double) -> CGFloat { CGFloat((bin - domainLo) / span) * size.width }
 
-                for i in 0..<n {
-                    let h    = CGFloat(heights[i])
-                    let barH = size.height * h
-                    let x    = CGFloat(i) * barW + gap / 2
-                    let rect = CGRect(x: x, y: size.height - barH,
-                                      width: max(barW - gap, 1), height: barH)
-
-                    // Color: left of active = SOL, right = token
-                    let base: Color = i <= activeIdx ? solColor : tokenColor
-                    // Slight fade near active bin for depth
-                    let distFromActive = abs(Double(i) - Double(activeIdx)) / Double(n)
-                    let alpha = 0.55 + distFromActive * 0.45
-                    ctx.fill(Path(roundedRect: rect, cornerRadius: 1.0),
-                             with: .color(base.opacity(alpha)))
+                // Shade the gap between price and the range when out of range.
+                if outOfRange {
+                    let a = x(Double(active < lower ? active : upper + 1))
+                    let b = x(Double(active < lower ? lower : active + 1))
+                    ctx.fill(Path(CGRect(x: a, y: 0, width: max(b - a, 1), height: size.height)),
+                             with: .color(Color.red.opacity(0.10)))
                 }
 
-                // Dashed active-bin line
-                let ax = CGFloat(pct) * size.width
+                let heights = computeHeights()
+                let n = barCount
+                let gap: CGFloat = n > 30 ? 1 : 1.5
+                for i in 0..<n {
+                    let start = Double(lower) + Double(i) * Double(rangeBins) / Double(n)
+                    let end = Double(lower) + Double(i + 1) * Double(rangeBins) / Double(n)
+                    let x0 = x(start), x1 = x(end)
+                    let barH = size.height * CGFloat(heights[i])
+                    let rect = CGRect(x: x0 + gap / 2, y: size.height - barH,
+                                      width: max(x1 - x0 - gap, 0.8), height: barH)
+                    // DLMM: bins below the active bin hold the quote token, above it the base token.
+                    let mid = (start + end) / 2
+                    let base = mid <= Double(active) + 0.5 ? solColor : tokenColor
+                    ctx.fill(Path(roundedRect: rect, cornerRadius: 0.8),
+                             with: .color(base.opacity(outOfRange ? 0.55 : 0.8)))
+                }
+
+                // Active-bin marker
+                let ax = min(max(x(Double(active) + 0.5), 1), size.width - 1)
                 var line = Path()
                 line.move(to: CGPoint(x: ax, y: 0))
                 line.addLine(to: CGPoint(x: ax, y: size.height))
                 ctx.stroke(line,
-                           with: .color(.white.opacity(0.85)),
-                           style: StrokeStyle(lineWidth: 1.5, dash: [3, 2.5]))
+                           with: .color(outOfRange ? Color.red : Color.white.opacity(0.9)),
+                           style: StrokeStyle(lineWidth: 1.5, dash: [3, 2]))
             }
-            .frame(height: 52)
-            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 5))
+            .frame(height: 26)
+            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 4))
 
-            // Tick labels
-            HStack {
-                Text("bin \(position.tickLower)")
-                    .font(.system(size: 9, design: .monospaced))
-                    .foregroundStyle(.tertiary)
+            HStack(spacing: 4) {
+                Text(String(lower))
                 Spacer()
-                Text("active \(position.activeBin)")
-                    .font(.system(size: 9, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                Text(activeLabel)
+                    .foregroundStyle(outOfRange ? lossRed.opacity(0.9) : .secondary)
                 Spacer()
-                Text("bin \(position.tickUpper)")
-                    .font(.system(size: 9, design: .monospaced))
-                    .foregroundStyle(.tertiary)
+                Text(String(upper))
             }
+            .font(.system(size: 8.5, design: .monospaced))
+            .foregroundStyle(.tertiary)
+            .lineLimit(1)
         }
+    }
+
+    private var activeLabel: String {
+        if active < lower { return "▸ \(active)  \(lower - active) bins below" }
+        if active > upper { return "▸ \(active)  \(active - upper) bins above" }
+        return "▸ \(active)"
     }
 
     // ── Height distribution per strategy ─────────────────────────
     private func computeHeights() -> [Double] {
-        let n = binCount
-
-        let actualLiquidity = position.bins
-            .sorted { $0.binId < $1.binId }
-            .compactMap { $0.positionLiquidity.flatMap(Double.init) }
-        if actualLiquidity.count == n, let maxLiquidity = actualLiquidity.max(), maxLiquidity > 0 {
-            return actualLiquidity.map { max(0.025, $0 / maxLiquidity) }
+        let n = barCount
+        func bucket(of bin: Int) -> Int {
+            min(max((bin - lower) * n / rangeBins, 0), n - 1)
         }
 
-        let pct       = max(0.001, min(0.999, position.activeBinPercent))
-        let activeIdx = Int((pct * Double(n - 1)).rounded())
-        let strat     = position.strategyType.lowercased()
+        // Real per-bin liquidity (Hawksight) when it covers the range.
+        // LPAgent only returns the lower/upper/active bins, which is not a distribution.
+        let real = position.bins.compactMap { bin -> (Int, Double)? in
+            guard bin.binId >= lower, bin.binId <= upper,
+                  let liq = bin.positionLiquidity.flatMap(Double.init) else { return nil }
+            return (bin.binId, liq)
+        }
+        if real.count >= max(rangeBins / 2, 3) {
+            var sums = [Double](repeating: 0, count: n)
+            var counts = [Double](repeating: 0, count: n)
+            for (bin, liq) in real {
+                sums[bucket(of: bin)] += liq
+                counts[bucket(of: bin)] += 1
+            }
+            let avg = zip(sums, counts).map { $1 > 0 ? $0 / $1 : 0 }
+            if let maxV = avg.max(), maxV > 0 {
+                return avg.map { max(0.03, $0 / maxV) }
+            }
+        }
 
-        var h = [Double](repeating: 0, count: n)
+        let activeIdx = Double(bucket(of: active))
+        let strat = position.strategyType.lowercased()
+        var h = [Double](repeating: 1, count: n)
 
         if strat.contains("curve") {
             // Bell curve: peak at active bin, tapering toward edges
             let sigma = Double(n) * 0.22
             for i in 0..<n {
-                let dx = Double(i) - Double(activeIdx)
+                let dx = Double(i) - activeIdx
                 h[i] = exp(-0.5 * (dx / sigma) * (dx / sigma))
             }
-
         } else if strat.contains("bidask") {
-            // Single continuous descent left→right across ALL bins.
-            // Active bin line just splits the color (SOL vs token).
-            // Punch: active near right → long cyan ramp, tiny purple end
-            // Clude: active near middle → cyan ramp then shorter purple ramp
+            // Single continuous descent left→right; the active line only splits the colors.
             for i in 0..<n {
-                // 1.0 (far left) → 0.1 (far right): "10m bina ... 1m bina"
-                h[i] = 1.0 - (Double(i) / Double(n - 1)) * 0.9
+                h[i] = 1.0 - (Double(i) / Double(max(n - 1, 1))) * 0.9
             }
-
-        } else {
-            // Spot: flat rectangle — all bars equal height
-            for i in 0..<n { h[i] = 1.0 }
         }
-
+        // Spot / Manual / unknown: flat.
         let maxH = h.max() ?? 1.0
-        let floor: Double = strat.contains("spot") ? 1.0 : 0.0
-        return h.map { max(floor, $0 / maxH) }
+        return h.map { max(0.03, $0 / maxH) }
     }
 }
 
@@ -818,10 +844,16 @@ struct WalletSettingsRow: View {
 // MARK: - Formatters
 
 private func formatUSD(_ value: Double) -> String {
-    if abs(value) >= 10000 { return String(format: "$%.0f", value) }
-    if abs(value) >= 100   { return String(format: "$%.2f", value) }
-    if abs(value) >= 1     { return String(format: "$%.2f", value) }
-    return String(format: "$%.4f", value)
+    let sign = value < 0 ? "-" : ""
+    let m = abs(value)
+    if m >= 10000 { return sign + String(format: "$%.0f", m) }
+    if m >= 1     { return sign + String(format: "$%.2f", m) }
+    if m == 0     { return "$0" }
+    return sign + String(format: "$%.4f", m)
+}
+
+private func formatPercent(_ value: Double) -> String {
+    String(format: "%@%.2f%%", value >= 0 ? "+" : "", value)
 }
 
 private func formatCompactUSD(_ value: Double) -> String {
@@ -840,18 +872,26 @@ private func formatSOL(_ value: Double) -> String {
 }
 
 private func formatToken(_ amount: Double) -> String {
+    if amount == 0         { return "0" }
     if amount >= 1_000_000 { return String(format: "%.2fM", amount / 1_000_000) }
     if amount >= 1_000     { return String(format: "%.1fK", amount / 1_000) }
     if amount >= 1         { return String(format: "%.3f", amount) }
-    if amount >= 0.0001    { return String(format: "%.6f", amount) }
-    return String(format: "%.8f", amount)
+    if amount >= 0.0001    { return String(format: "%.4f", amount) }
+    return formatPrice(amount)
 }
 
-private func formatPrice(_ p: Double) -> String {
-    if p >= 100  { return String(format: "%.0f", p) }
-    if p >= 1    { return String(format: "%.2f", p) }
-    if p >= 0.01 { return String(format: "%.4f", p) }
-    return String(format: "%.6f", p)
+/// Prices below 0.001 use subscript-zero notation: 0.00003358 → "0.0₄3358".
+func formatPrice(_ p: Double) -> String {
+    if p <= 0     { return "0" }
+    if p >= 100   { return String(format: "%.0f", p) }
+    if p >= 1     { return String(format: "%.2f", p) }
+    if p >= 0.001 { return String(format: "%.4f", p) }
+    var zeros = Int(floor(-log10(p)))          // zeros right after "0."
+    var digits = Int((p * pow(10, Double(zeros + 4))).rounded())
+    if digits >= 10000 { digits /= 10; zeros -= 1 }
+    let subscripts = Array("₀₁₂₃₄₅₆₇₈₉")
+    let sub = String(String(zeros).compactMap { $0.wholeNumberValue.map { subscripts[$0] } })
+    return "0.0\(sub)\(digits)"
 }
 
 #Preview {

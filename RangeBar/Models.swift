@@ -198,6 +198,12 @@ struct Position: Identifiable {
     let investedValue: Double?
     let claimedFee: Double?
     let externalURL: String?
+    /// LPAgent `protocol`, e.g. "meteora_damm_v2". nil means a DLMM position.
+    var protocolName: String? = nil
+
+    /// DAMM v2 pools are constant-product: no bins, no price range.
+    var isDAMM: Bool { protocolName?.lowercased().contains("damm") == true }
+    var hasRange: Bool { !isDAMM && tickUpper > tickLower }
 
     var activeBin: Int {
         range.count >= 3 ? range[2] : 0
@@ -255,6 +261,9 @@ struct PositionDTO: Codable {
     let bins: [BinInfo]?
     let pnl: PnL?
     let inputNative: Double?
+    let `protocol`: String?
+    let price0: Double?
+    let price1: Double?
 
     private var resolvedStrategyType: String {
         let trimmed = strategyType?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -262,7 +271,12 @@ struct PositionDTO: Codable {
     }
 
     func toPosition() -> Position {
-        Position(
+        // DAMM v2 has no range; keep the current pair price so the card can still show it.
+        var prices = priceRange ?? []
+        if prices.allSatisfy({ $0 == 0 }), let p0 = price0, let p1 = price1, p1 > 0 {
+            prices = [0, 0, p0 / p1]
+        }
+        return Position(
             id: id ?? tokenId ?? UUID().uuidString,
             pairName: pairName,
             tokenName0: tokenName0,
@@ -270,7 +284,7 @@ struct PositionDTO: Codable {
             value: value ?? 0,
             inRange: inRange,
             strategyType: resolvedStrategyType,
-            priceRange: priceRange ?? [],
+            priceRange: prices,
             range: range ?? [],
             tickLower: tickLower ?? 0,
             tickUpper: tickUpper ?? 0,
@@ -287,7 +301,8 @@ struct PositionDTO: Codable {
             valueNative: (inputNative ?? 0) + (pnl?.valueNative ?? 0),
             investedValue: nil,
             claimedFee: nil,
-            externalURL: nil
+            externalURL: nil,
+            protocolName: `protocol`
         )
     }
 }

@@ -34,7 +34,7 @@ A macOS menu bar app for monitoring liquidity positions.
 
 Wallets are stored locally in `UserDefaults`.
 
-The LPAgent API key is entered in Settings and stored only in the app container's local `.env` file. Local `.env` files are excluded from Git.
+The LPAgent API key is entered in Settings and stored only in the app container's local `.env` file. Local `.env` files are excluded from Git. The key is optional: without it Solana positions still come from Hawksight, and EVM positions never need a key.
 
 Uniswap positions use Uniswap's interface gateway. This is an internal endpoint and may change without notice.
 
@@ -47,3 +47,7 @@ Open `RangeBar.xcodeproj` in Xcode and build the `RangeBar` scheme.
 ## License
 
 MIT
+
+## Layout check
+
+`RangeBar.app/Contents/MacOS/RangeBar --snapshot` fetches live positions, renders the menu window to `~/Library/Containers/com.serkan.rangebar/Data/tmp/rangebar-snapshot.png` and quits. Leave about a minute between runs: LPAgent rate-limits, and a limited response shows up as "The data couldn't be read because it is missing."
