@@ -202,6 +202,8 @@ struct Position: Identifiable {
     var protocolName: String? = nil
     /// DLMM Pro liquidity buckets from LPAgent (each spans many ticks). Empty for other protocols.
     var buckets: [LiquidityBucket] = []
+    /// Price (token1 per token0) implied by the deposited amounts; LPAgent only.
+    var entryPrice: Double? = nil
 
     /// DAMM v2 pools are constant-product: no bins, no price range.
     var isDAMM: Bool { protocolName?.lowercased().contains("damm") == true }
@@ -279,6 +281,16 @@ struct PositionDTO: Codable {
     let price0: Double?
     let price1: Double?
     let buckets: [LiquidityBucket]?
+    let inputToken0: FlexibleDouble?
+    let inputToken1: FlexibleDouble?
+    let decimal0: Int?
+    let decimal1: Int?
+
+    private var resolvedEntryPrice: Double? {
+        guard let raw0 = inputToken0?.doubleValue, let raw1 = inputToken1?.doubleValue,
+              let d0 = decimal0, let d1 = decimal1, raw0 > 0, raw1 > 0 else { return nil }
+        return (raw1 / pow(10, Double(d1))) / (raw0 / pow(10, Double(d0)))
+    }
 
     private var resolvedStrategyType: String {
         let trimmed = strategyType?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -318,7 +330,8 @@ struct PositionDTO: Codable {
             claimedFee: nil,
             externalURL: nil,
             protocolName: `protocol`,
-            buckets: buckets ?? []
+            buckets: buckets ?? [],
+            entryPrice: resolvedEntryPrice
         )
     }
 }

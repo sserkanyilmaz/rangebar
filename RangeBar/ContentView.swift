@@ -393,6 +393,9 @@ struct PositionCard: View {
             if showBins && position.hasRange {
                 StrategyBinsView(position: position)
                     .padding(.top, 7)
+            } else if showBins && position.isDAMM {
+                ValueSplitBar(position: position)
+                    .padding(.top, 7)
             }
         }
         .padding(.horizontal, 10)
@@ -408,10 +411,21 @@ struct PositionCard: View {
     private var rangeRow: some View {
         let pr = position.priceRange
         if position.isDAMM {
+            let current = pr.count >= 3 ? pr[2] : 0
             Row("Price") {
                 Text("full range").foregroundStyle(.secondary)
-                if pr.count >= 3, pr[2] > 0 {
-                    Text("  ▸ \(formatPrice(pr[2]))").foregroundStyle(.orange)
+                if current > 0 {
+                    Text("  ▸ \(formatPrice(current))").foregroundStyle(.orange)
+                }
+            }
+            if let entry = position.entryPrice, current > 0 {
+                let change = (current / entry - 1) * 100
+                Row("Entry") {
+                    Text(formatPrice(entry)).foregroundStyle(.secondary)
+                    Text(" → \(formatPrice(current))").foregroundStyle(.secondary)
+                    Text("  \(formatPercent(change))")
+                        .fontWeight(.semibold)
+                        .foregroundStyle(change >= 0 ? Color.green : lossRed)
                 }
             }
         } else if pr.count >= 3, pr.contains(where: { $0 > 0 }) {
@@ -459,6 +473,56 @@ private struct Label_: View {
             .font(.system(size: 10))
             .foregroundStyle(.secondary)
             .frame(width: 38, alignment: .leading)
+    }
+}
+
+// MARK: - DAMM value split
+
+/// DAMM v2 has no bins: show how the position's value splits between the two tokens.
+/// A constant-product pool keeps this near 50/50, so a skew is worth noticing.
+struct ValueSplitBar: View {
+    let position: Position
+
+    private let solColor   = Color(red: 0.25, green: 0.78, blue: 1.0)
+    private let tokenColor = Color(red: 0.58, green: 0.42, blue: 1.0)
+
+    /// Share of value held in token1 (the quote side, drawn on the left like DLMM).
+    private var quoteShare: Double? {
+        let price = position.priceRange.count >= 3 ? position.priceRange[2] : 0
+        let v0 = position.amount0 * price, v1 = position.amount1
+        guard price > 0, v0 + v1 > 0 else { return nil }
+        return v1 / (v0 + v1)
+    }
+
+    var body: some View {
+        if let share = quoteShare {
+            VStack(spacing: 3) {
+                GeometryReader { proxy in
+                    let w = proxy.size.width
+                    ZStack(alignment: .leading) {
+                        HStack(spacing: 1) {
+                            Rectangle().fill(solColor.opacity(0.8)).frame(width: max(w * share - 0.5, 0))
+                            Rectangle().fill(tokenColor.opacity(0.8))
+                        }
+                        Path { p in
+                            p.move(to: CGPoint(x: w / 2, y: 0))
+                            p.addLine(to: CGPoint(x: w / 2, y: proxy.size.height))
+                        }
+                        .stroke(Color.white.opacity(0.9), style: StrokeStyle(lineWidth: 1.5, dash: [3, 2]))
+                    }
+                }
+                .frame(height: 10)
+                .clipShape(RoundedRectangle(cornerRadius: 3))
+
+                HStack {
+                    Text("\(position.tokenName1) \(Int((share * 100).rounded()))%")
+                    Spacer()
+                    Text("\(position.tokenName0) \(Int(((1 - share) * 100).rounded()))%")
+                }
+                .font(.system(size: 8.5, design: .monospaced))
+                .foregroundStyle(.tertiary)
+            }
+        }
     }
 }
 
