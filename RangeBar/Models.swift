@@ -200,6 +200,8 @@ struct Position: Identifiable {
     let externalURL: String?
     /// LPAgent `protocol`, e.g. "meteora_damm_v2". nil means a DLMM position.
     var protocolName: String? = nil
+    /// DLMM Pro liquidity buckets from LPAgent (each spans many ticks). Empty for other protocols.
+    var buckets: [LiquidityBucket] = []
 
     /// DAMM v2 pools are constant-product: no bins, no price range.
     var isDAMM: Bool { protocolName?.lowercased().contains("damm") == true }
@@ -214,6 +216,18 @@ struct Position: Identifiable {
         guard total > 0 else { return 0.5 }
         return Double(activeBin - tickLower) / Double(total)
     }
+}
+
+/// One LPAgent DLMM Pro bucket: [tickLower, tickUpper) holding amountX + amountY.
+struct LiquidityBucket: Codable {
+    let bucketTickLower: Int
+    let bucketTickUpper: Int
+    let pricePerToken: Double?
+    let amountX: Double?
+    let amountY: Double?
+
+    /// Bucket value in the quote token (Y), so X and Y sides compare on one scale.
+    var valueInY: Double { (amountX ?? 0) * (pricePerToken ?? 0) + (amountY ?? 0) }
 }
 
 struct PnL: Codable {
@@ -264,6 +278,7 @@ struct PositionDTO: Codable {
     let `protocol`: String?
     let price0: Double?
     let price1: Double?
+    let buckets: [LiquidityBucket]?
 
     private var resolvedStrategyType: String {
         let trimmed = strategyType?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -302,7 +317,8 @@ struct PositionDTO: Codable {
             investedValue: nil,
             claimedFee: nil,
             externalURL: nil,
-            protocolName: `protocol`
+            protocolName: `protocol`,
+            buckets: buckets ?? []
         )
     }
 }

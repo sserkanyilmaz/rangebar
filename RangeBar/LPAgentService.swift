@@ -18,19 +18,33 @@ class LPAgentService {
         request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
         request.timeoutInterval = 15
 
-        let (data, _) = try await URLSession.shared.data(for: request)
-        let response = try JSONDecoder().decode(PositionDTOResponse.self, from: data)
+        let (data, urlResponse) = try await URLSession.shared.data(for: request)
+        if let http = urlResponse as? HTTPURLResponse, http.statusCode == 429 {
+            throw LPAgentError.rateLimited
+        }
+        guard let response = try? JSONDecoder().decode(PositionDTOResponse.self, from: data) else {
+            // A rate-limited reply can also arrive as 200 with an error body and no `data` field.
+            let body = String(data: data.prefix(300), encoding: .utf8)?.lowercased() ?? ""
+            if body.contains("limit") || body.contains("too many") { throw LPAgentError.rateLimited }
+            throw LPAgentError.badResponse((urlResponse as? HTTPURLResponse)?.statusCode)
+        }
         return response.data.map { $0.toPosition() }
     }
 }
 
 enum LPAgentError: LocalizedError {
     case missingAPIKey
+    case rateLimited
+    case badResponse(Int?)
 
     var errorDescription: String? {
         switch self {
         case .missingAPIKey:
             return "Set LPAgent API key in Settings."
+        case .rateLimited:
+            return "rate limited, retrying next refresh"
+        case .badResponse(let status):
+            return "unexpected response (HTTP \(status.map(String.init) ?? "?"))"
         }
     }
 }

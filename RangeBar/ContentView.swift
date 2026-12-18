@@ -293,7 +293,11 @@ struct PositionCard: View {
         return .inRange
     }
 
-    private var tag: String { position.isDAMM ? "DAMM v2" : position.strategyType }
+    private var tag: String {
+        if position.isDAMM { return "DAMM v2" }
+        if position.protocolName?.lowercased().contains("pro") == true && position.strategyType == "Manual" { return "DLMM Pro" }
+        return position.strategyType
+    }
 
     private var linkURL: URL? {
         if let external = position.externalURL { return URL(string: external) }
@@ -551,19 +555,38 @@ struct StrategyBinsView: View {
             min(max((bin - lower) * n / rangeBins, 0), n - 1)
         }
 
-        // Real per-bin liquidity (Hawksight) when it covers the range.
-        // LPAgent only returns the lower/upper/active bins, which is not a distribution.
-        let real = position.bins.compactMap { bin -> (Int, Double)? in
-            guard bin.binId >= lower, bin.binId <= upper,
-                  let liq = bin.positionLiquidity.flatMap(Double.init) else { return nil }
-            return (bin.binId, liq)
+        // Real liquidity, as (firstBin, lastBin, weight) segments:
+        // DLMM Pro buckets from LPAgent, or per-bin liquidity from Hawksight when it covers the range.
+        // LPAgent's plain `bins` only hold the lower/upper/active bins, which is not a distribution.
+        var segments: [(Int, Int, Double)] = position.buckets.map {
+            ($0.bucketTickLower, $0.bucketTickUpper - 1, $0.valueInY)
         }
-        if real.count >= max(rangeBins / 2, 3) {
+        if segments.isEmpty {
+            let real = position.bins.compactMap { bin -> (Int, Int, Double)? in
+                guard bin.binId >= lower, bin.binId <= upper,
+                      let liq = bin.positionLiquidity.flatMap(Double.init) else { return nil }
+                return (bin.binId, bin.binId, liq)
+            }
+            if real.count >= max(rangeBins / 2, 3) { segments = real }
+        }
+        if !segments.isEmpty {
             var sums = [Double](repeating: 0, count: n)
             var counts = [Double](repeating: 0, count: n)
-            for (bin, liq) in real {
-                sums[bucket(of: bin)] += liq
-                counts[bucket(of: bin)] += 1
+            for (first, last, weight) in segments where last >= lower && first <= upper {
+                // A segment can be wider or narrower than a bar: spread it per bin.
+                let lo = max(first, lower), hi = min(last, upper)
+                let perBin = weight / Double(last - first + 1)
+                var bin = lo
+                while bin <= hi {
+                    let b = bucket(of: bin)
+                    // Step to the end of this bar (or segment) in one go.
+                    let barEnd = lower + ((b + 1) * rangeBins + n - 1) / n - 1
+                    let stepEnd = min(hi, max(barEnd, bin))
+                    let width = Double(stepEnd - bin + 1)
+                    sums[b] += perBin * width
+                    counts[b] += width
+                    bin = stepEnd + 1
+                }
             }
             let avg = zip(sums, counts).map { $1 > 0 ? $0 / $1 : 0 }
             if let maxV = avg.max(), maxV > 0 {
