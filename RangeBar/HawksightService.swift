@@ -11,15 +11,34 @@ final class HawksightService {
         try validate(response)
         let open = try JSONDecoder().decode(HawksightOpenResponse.self, from: data)
 
-        var result: [Position] = []
+        var fetched: [(String, HawksightPool?, HawksightOpenPosition, HawksightAnalytics?)] = []
         for (poolAddress, positions) in open.pools {
             let pool = try? await fetchPool(address: poolAddress)
             for position in positions {
                 let analytics = try? await fetchAnalytics(positionAddress: position.positionAddress)
-                result.append(position.toPosition(poolAddress: poolAddress, pool: pool, analytics: analytics))
+                fetched.append((poolAddress, pool, position, analytics))
             }
         }
-        return result
+
+        // SOL-denominated PnL needs today's SOL price. A SOL-quoted position carries it;
+        // a wallet with only USDC pairs falls back to Jupiter.
+        var solPrice = fetched.lazy.compactMap { _, pool, position, analytics -> Double? in
+            let mintY = pool?.mintY ?? position.balances.dropFirst().first?.mint
+            return mintY == wrappedSOL ? analytics?.periodic?.yPriceUsd : nil
+        }.first
+        if solPrice == nil, !fetched.isEmpty { solPrice = try? await fetchSOLPrice() }
+
+        return fetched.map { poolAddress, pool, position, analytics in
+            position.toPosition(poolAddress: poolAddress, pool: pool, analytics: analytics, solPrice: solPrice)
+        }
+    }
+
+    private func fetchSOLPrice() async throws -> Double? {
+        let url = URL(string: "https://lite-api.jup.ag/price/v3?ids=\(wrappedSOL)")!
+        let (data, response) = try await URLSession.shared.data(from: url)
+        try validate(response)
+        let prices = try JSONDecoder().decode([String: JupiterPrice].self, from: data)
+        return prices[wrappedSOL]?.usdPrice
     }
 
     private func fetchPool(address: String) async throws -> HawksightPool? {
@@ -52,6 +71,12 @@ final class HawksightService {
     }
 }
 
+private let wrappedSOL = "So11111111111111111111111111111111111111112"
+
+private struct JupiterPrice: Decodable {
+    let usdPrice: Double?
+}
+
 private struct HawksightOpenResponse: Decodable {
     let pools: [String: [HawksightOpenPosition]]
 }
@@ -62,7 +87,7 @@ private struct HawksightOpenPosition: Decodable {
     let fees: [HawksightAmount]
     let info: HawksightPositionInfo
 
-    func toPosition(poolAddress: String, pool: HawksightPool?, analytics: HawksightAnalytics?) -> Position {
+    func toPosition(poolAddress: String, pool: HawksightPool?, analytics: HawksightAnalytics?, solPrice: Double?) -> Position {
         let mintX = pool?.mintX ?? balances.first?.mint ?? ""
         let mintY = pool?.mintY ?? balances.dropFirst().first?.mint ?? ""
         let amountX = amount(in: balances, mint: mintX)
@@ -79,7 +104,19 @@ private struct HawksightOpenPosition: Decodable {
         let invested = max(deposits - withdrawals, 0)
         let pnlValue = currentValue + uncollected + claimed + withdrawals - deposits
         let pnlPercent = invested > 0 ? pnlValue / invested * 100 : 0
-        let solPrice = mintY == "So11111111111111111111111111111111111111112" ? priceY : 0
+        let isSOLPair = mintY == wrappedSOL
+        // SOL PnL in SOL terms: today's value at today's SOL price against deposits at the SOL
+        // price of the day they were made. Dividing USD PnL by today's price would hide SOL's move.
+        var pnlSOL: Double?
+        var pnlSOLPercent: Double?
+        if let sol = solPrice, sol > 0, let m = analytics?.metrics, let depositsSOL = m.totalDepositsSol, depositsSOL > 0 {
+            let withdrawalsSOL = m.totalWithdrawalsSol ?? 0
+            let claimedSOL = m.totalClaimedFeesSol ?? 0
+            let value = (currentValue + uncollected) / sol + claimedSOL + withdrawalsSOL - depositsSOL
+            let investedSOL = depositsSOL - withdrawalsSOL
+            pnlSOL = value
+            pnlSOLPercent = investedSOL > 0 ? value / investedSOL * 100 : nil
+        }
         let activeBin = inferredActiveBin
         let inRange = activeBin >= info.lowerBinId && activeBin <= info.upperBinId
         let lowerPrice = analytics?.periodic?.lowerPrice ?? binPrice(info.lowerBinId)
@@ -121,10 +158,10 @@ private struct HawksightOpenPosition: Decodable {
             pnl: PnL(
                 value: pnlValue,
                 percent: pnlPercent,
-                valueNative: solPrice > 0 ? pnlValue / solPrice : nil,
-                percentNative: solPrice > 0 ? pnlPercent : nil
+                valueNative: pnlSOL,
+                percentNative: pnlSOLPercent
             ),
-            valueNative: solPrice > 0 ? currentValue / solPrice : 0,
+            valueNative: isSOLPair && priceY > 0 ? currentValue / priceY : 0,
             investedValue: analytics?.metrics == nil ? nil : invested,
             claimedFee: analytics?.metrics == nil ? nil : claimed,
             externalURL: "https://www.hawkfi.ag/meteora/\(poolAddress)"
@@ -245,12 +282,18 @@ private struct HawksightMetrics: Decodable {
     let totalClaimedFeesUsd: Double?
     let totalDeposits: Double?
     let totalWithdrawals: Double?
+    let totalClaimedFeesSol: Double?
+    let totalDepositsSol: Double?
+    let totalWithdrawalsSol: Double?
 
     private enum CodingKeys: String, CodingKey {
         case position
         case totalClaimedFeesUsd = "total_claimed_fees_usd"
         case totalDeposits = "total_deposits"
         case totalWithdrawals = "total_withdrawals"
+        case totalClaimedFeesSol = "total_claimed_fees_sol"
+        case totalDepositsSol = "total_deposits_sol"
+        case totalWithdrawalsSol = "total_withdrawals_sol"
     }
 }
 

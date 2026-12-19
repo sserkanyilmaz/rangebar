@@ -182,7 +182,7 @@ struct UniswapPositionCard: View {
                     .foregroundStyle(.yellow)
                 Spacer()
                 if let apr = position.apr {
-                    Text("APR \(String(format: "%.2f%%", apr))")
+                    Text("APR \(String(format: "%.1f%%", apr))")
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(.secondary)
                 }
@@ -375,16 +375,24 @@ struct PositionCard: View {
                     }
                 }
 
-                Row("PnL") {
+                // USD and SOL PnL diverge whenever SOL moves, so both get a full line with their own %.
+                Row("PnL $") {
                     Text("\(position.pnl.value >= 0 ? "+" : "")\(formatUSD(position.pnl.value))")
                         .fontWeight(.semibold)
                         .foregroundStyle(pnlColor)
-                    Text(" \(formatPercent(position.pnl.percent))")
+                    Text("  \(formatPercent(position.pnl.percent))")
                         .foregroundStyle(pnlColor.opacity(0.8))
-                    if let solVal = position.pnl.valueNative {
-                        let c: Color = solVal >= 0 ? .green : lossRed
-                        Text("  \(solVal >= 0 ? "+" : "")\(formatSOL(solVal))◎")
-                            .foregroundStyle(c.opacity(0.75))
+                }
+                if let solVal = position.pnl.valueNative {
+                    let c: Color = solVal >= 0 ? .green : lossRed
+                    Row("PnL ◎") {
+                        Text("\(solVal >= 0 ? "+" : "")\(formatSOL(solVal))◎")
+                            .fontWeight(.semibold)
+                            .foregroundStyle(c)
+                        if let solPct = position.pnl.percentNative {
+                            Text("  \(formatPercent(solPct))")
+                                .foregroundStyle(c.opacity(0.8))
+                        }
                     }
                 }
             }
@@ -472,7 +480,7 @@ private struct Label_: View {
         Text(text)
             .font(.system(size: 10))
             .foregroundStyle(.secondary)
-            .frame(width: 38, alignment: .leading)
+            .frame(width: 44, alignment: .leading)
     }
 }
 
@@ -930,39 +938,42 @@ struct WalletSettingsRow: View {
 
 // MARK: - Formatters
 
+// Amounts show at most one decimal once they reach 1; smaller values keep just enough to not read as 0.
 private func formatUSD(_ value: Double) -> String {
     let sign = value < 0 ? "-" : ""
     let m = abs(value)
-    if m >= 10000 { return sign + String(format: "$%.0f", m) }
-    if m >= 1     { return sign + String(format: "$%.2f", m) }
-    if m == 0     { return "$0" }
-    return sign + String(format: "$%.4f", m)
+    if m < 0.005  { return "$0" }
+    if m >= 1000  { return sign + String(format: "$%.0f", m) }
+    if m >= 1     { return sign + String(format: "$%.1f", m) }
+    return sign + String(format: "$%.2f", m)
 }
 
 private func formatPercent(_ value: Double) -> String {
-    String(format: "%@%.2f%%", value >= 0 ? "+" : "", value)
+    String(format: "%@%.1f%%", value >= 0 ? "+" : "", value)
 }
 
 private func formatCompactUSD(_ value: Double) -> String {
     let magnitude = abs(value)
-    if magnitude >= 1_000_000_000 { return String(format: "$%.2fB", value / 1_000_000_000) }
-    if magnitude >= 1_000_000 { return String(format: "$%.2fM", value / 1_000_000) }
+    if magnitude >= 1_000_000_000 { return String(format: "$%.1fB", value / 1_000_000_000) }
+    if magnitude >= 1_000_000 { return String(format: "$%.1fM", value / 1_000_000) }
     if magnitude >= 1_000 { return String(format: "$%.1fK", value / 1_000) }
     return formatUSD(value)
 }
 
 private func formatSOL(_ value: Double) -> String {
-    if abs(value) >= 1000 { return String(format: "%.1f", value) }
-    if abs(value) >= 1    { return String(format: "%.3f", value) }
-    if abs(value) >= 0.01 { return String(format: "%.4f", value) }
-    return String(format: "%.6f", value)
+    let m = abs(value)
+    if m >= 1    { return String(format: "%.1f", value) }
+    if m >= 0.01 { return String(format: "%.2f", value) }
+    if m == 0    { return "0" }
+    return String(format: "%.3f", value)
 }
 
 private func formatToken(_ amount: Double) -> String {
     if amount == 0         { return "0" }
-    if amount >= 1_000_000 { return String(format: "%.2fM", amount / 1_000_000) }
+    if amount >= 1_000_000 { return String(format: "%.1fM", amount / 1_000_000) }
     if amount >= 1_000     { return String(format: "%.1fK", amount / 1_000) }
-    if amount >= 1         { return String(format: "%.3f", amount) }
+    if amount >= 1         { return String(format: "%.1f", amount) }
+    if amount >= 0.01      { return String(format: "%.2f", amount) }
     if amount >= 0.0001    { return String(format: "%.4f", amount) }
     return formatPrice(amount)
 }
