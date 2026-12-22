@@ -59,6 +59,11 @@ class PositionStore {
     var lastUpdated: Date?
     var errorMessage: String?
 
+    /// Wallets whose LPAgent data could not be loaded yet, so an empty list does not mean "no positions".
+    var walletsMissingData: Set<UUID> = []
+
+    /// Last good LPAgent result per wallet address, shown while LPAgent is failing or rate limited.
+    private var lastLPAgentPositions: [String: [Position]] = [:]
     private var refreshTask: Task<Void, Never>?
     private let walletsKey = "walletConfigs"
 
@@ -112,11 +117,19 @@ class PositionStore {
                     do {
                         let lpAgent = try await LPAgentService.shared.fetchOpenPositions(owner: wallet.address)
                         for position in lpAgent { merged[position.id] = position }
+                        lastLPAgentPositions[wallet.address] = lpAgent
+                        walletsMissingData.remove(wallet.id)
                         sourceSucceeded = true
                     } catch LPAgentError.missingAPIKey {
                         // The key is optional: Hawksight covers Solana positions without one,
                         // so a missing key is not worth an error line in the UI.
+                        walletsMissingData.remove(wallet.id)
                     } catch {
+                        if let last = lastLPAgentPositions[wallet.address] {
+                            for position in last { merged[position.id] = position }
+                        } else {
+                            walletsMissingData.insert(wallet.id)
+                        }
                         errors.append("\(wallet.displayName) LPAgent: \(error.localizedDescription)")
                     }
 
@@ -131,7 +144,8 @@ class PositionStore {
                     }
 
                     if sourceSucceeded {
-                        positionsByWallet[wallet.id] = merged.values.sorted { $0.value > $1.value }
+                        positionsByWallet[wallet.id] = await MeteoraChainService.shared
+                            .addingLiquidityShape(to: merged.values.sorted { $0.value > $1.value })
                         uniswapPositionsByWallet.removeValue(forKey: wallet.id)
                         completedRequest = true
                     }

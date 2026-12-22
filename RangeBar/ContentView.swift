@@ -46,6 +46,7 @@ struct ContentView: View {
                     WalletSection(name: wallet.displayName,
                                   positions: store.positions(for: wallet),
                                   showBins: true,
+                                  dataMissing: store.walletsMissingData.contains(wallet.id),
                                   meteoraBase: wallet.linkMode.baseURL,
                                   twoColumn: useWide)
                 }
@@ -80,6 +81,7 @@ struct WalletSection: View {
     let name: String
     let positions: [Position]
     let showBins: Bool
+    var dataMissing = false
     let meteoraBase: String
     let twoColumn: Bool
 
@@ -92,7 +94,7 @@ struct WalletSection: View {
                 .padding(.leading, 2)
 
             if positions.isEmpty {
-                Text("No open positions")
+                Text(dataMissing ? "Couldn't load positions, retrying" : "No open positions")
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 12)
@@ -628,7 +630,7 @@ struct StrategyBinsView: View {
         }
 
         // Real liquidity, as (firstBin, lastBin, weight) segments:
-        // DLMM Pro buckets from LPAgent, or per-bin liquidity from Hawksight when it covers the range.
+        // DLMM Pro buckets from LPAgent, or per-bin liquidity from Hawksight or the chain when it covers the range.
         // LPAgent's plain `bins` only hold the lower/upper/active bins, which is not a distribution.
         var segments: [(Int, Int, Double)] = position.buckets.map {
             ($0.bucketTickLower, $0.bucketTickUpper - 1, $0.valueInY)

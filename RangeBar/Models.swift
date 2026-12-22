@@ -180,8 +180,8 @@ struct Position: Identifiable {
     let strategyType: String
     let priceRange: [Double]
     let range: [Int]
-    let tickLower: Int
-    let tickUpper: Int
+    var tickLower: Int
+    var tickUpper: Int
     // Total uncollected fee in USD
     let pool: String
     let unCollectedFee: Double
@@ -192,7 +192,7 @@ struct Position: Identifiable {
     let feeAmount1: Double    // e.g. 0.001 SOL
     let logo0: String?
     let logo1: String?
-    let bins: [BinInfo]
+    var bins: [BinInfo]
     let pnl: PnL
     let valueNative: Double
     let investedValue: Double?
@@ -206,8 +206,12 @@ struct Position: Identifiable {
     var entryPrice: Double? = nil
 
     /// DAMM v2 pools are constant-product: no bins, no price range.
-    var isDAMM: Bool { protocolName?.lowercased().contains("damm") == true }
-    var hasRange: Bool { !isDAMM && tickUpper > tickLower }
+    nonisolated var isDAMM: Bool { protocolName?.lowercased().contains("damm") == true }
+    nonisolated var hasRange: Bool { !isDAMM && tickUpper > tickLower }
+    /// Bins and buckets from the API are too sparse to draw the liquidity distribution.
+    nonisolated var needsLiquidityShape: Bool {
+        hasRange && buckets.isEmpty && bins.count < max((tickUpper - tickLower + 1) / 2, 3)
+    }
 
     var activeBin: Int {
         range.count >= 3 ? range[2] : 0

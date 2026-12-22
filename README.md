@@ -18,6 +18,7 @@ A macOS menu bar app for monitoring liquidity positions.
 - **Meteora DLMM** positions
 - **LPAgent** for position values, fees, PnL, and strategy data
 - **Hawksight / HawkFi** for additional positions, real bin distributions, token metadata, claimed fees, invested capital, and economic PnL
+- **Solana RPC** (public, no key) for the per-bin liquidity of Meteora DLMM positions when neither source has the distribution
 - LPAgent and Hawksight results are merged and deduplicated by position address
 
 ### EVM
